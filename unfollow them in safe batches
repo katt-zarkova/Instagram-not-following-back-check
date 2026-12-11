@@ -1,0 +1,67 @@
+// Instagram: unfollow people who don't follow you back, in SAFE batches.
+// Step 1: run instagram-not-following-back.js first (same tab, don't refresh) so window.notFollowingBack exists.
+// Step 2: paste this file into the same Console.
+// It starts in DRY_RUN mode: it only PRINTS who it would unfollow. Set DRY_RUN = false to really do it.
+
+(async () => {
+  // ---------- SETTINGS ----------
+  const DRY_RUN = true;        // true = just show the list, false = actually unfollow
+  const LIMIT = 30;            // max unfollows per run (keep it low, Instagram limits this)
+  const MIN_DELAY_S = 20;      // random wait between unfollows (seconds)
+  const MAX_DELAY_S = 45;
+  const KEEP = [               // usernames you NEVER want to unfollow (friends, brands, etc.)
+    // "bestfriend", "someartist",
+  ];
+  // ------------------------------
+
+  const list = window.notFollowingBack;
+  if (!list?.length) return console.error("Run instagram-not-following-back.js first in this same tab.");
+  if (!list[0].id) return console.error("The list has no ids. Re-run the updated instagram-not-following-back.js first.");
+
+  const keep = new Set(KEEP.map((u) => u.toLowerCase().replace(/^@/, "")));
+  const targets = list.filter((u) => !keep.has(u.username.toLowerCase())).slice(0, LIMIT);
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const csrf = document.cookie.match(/csrftoken=([^;]+)/)?.[1] || "";
+
+  console.log(`${list.length} don't follow you back. This run: ${targets.length} (limit ${LIMIT}).`);
+  console.table(targets.map((t) => ({ username: t.username, name: t.name })));
+
+  if (DRY_RUN) {
+    return console.log("DRY RUN: nothing was unfollowed. Set DRY_RUN = false and run again to do it for real.");
+  }
+
+  let done = 0;
+  for (const t of targets) {
+    const res = await fetch(`https://www.instagram.com/api/v1/friendships/destroy/${t.id}/`, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "x-ig-app-id": "936619743392459",
+        "x-csrftoken": csrf,
+        "x-requested-with": "XMLHttpRequest",
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: "",
+    });
+
+    let data = {};
+    try { data = await res.json(); } catch {}
+
+    if (res.status === 429 || res.status === 400 || data.status === "fail") {
+      console.error(`STOPPED: Instagram pushed back (HTTP ${res.status}). Don't retry for several hours.`, data);
+      break;
+    }
+    if (!res.ok) {
+      console.error(`STOPPED: HTTP ${res.status}`, data);
+      break;
+    }
+
+    done++;
+    console.log(`(${done}/${targets.length}) unfollowed @${t.username}`);
+    if (done < targets.length) await sleep(rand(MIN_DELAY_S, MAX_DELAY_S) * 1000);
+  }
+
+  console.log(`Finished. Unfollowed ${done} people this run. Remaining in list: ${list.length - done}.`);
+})();
